@@ -28,7 +28,7 @@ from PySide6.QtGui import (QColor, QFont, QFontDatabase, QIcon, QImage, QPainter
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QDialog, QFrame, QGridLayout,
                                QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow, QMenu,
-                               QPushButton, QScrollArea, QSizePolicy, QStackedWidget,
+                               QPushButton, QScrollArea, QSlider, QSizePolicy, QStackedWidget,
                                QTableWidget, QTableWidgetItem, QTextEdit, QVBoxLayout, QWidget)
 
 import accounts
@@ -62,6 +62,11 @@ DANGER_SOFT = "#2e1717"
 
 THUMB_MAX = 720  # widest live preview kept (pixels); the view scales it smoothly
 TRIM_EVERY = 120  # seconds between RAM trims while the switch is on
+AUTO_RELAUNCH_DELAY = 10  # seconds after a crash before reopening (windows closing together go together)
+AUTO_RELAUNCH_TRIES = 3  # reopenings per account within AUTO_RELAUNCH_WINDOW before it gives up
+AUTO_RELAUNCH_WINDOW = 30 * 60
+AUTO_RELAUNCH_KINDS = ("froze", "ended", "disconnected")  # not "closed": that's you (X or Leave)
+FPS_HOLD = 3  # seconds the frame rate stays in Roblox's settings after its window shows up
 SESSION_SAVE_EVERY = 5  # seconds between looks at what Relaunch previous session should reopen
 LAUNCH_AT_ONCE = 8  # accounts starting at the same time; any more wait for one of these to finish
 WINDOW_CHECK_EVERY = 0.25  # seconds between looks for a launched account's window
@@ -104,6 +109,7 @@ ICONS = {
     "pumpkin": '<path d="M12 7c-5 0-9 2.6-9 6.5S7 20 12 20s9-2.6 9-6.5S17 7 12 7z"/>'
                '<path d="M12 7c-1.8 0-3 2.9-3 6.5S10.2 20 12 20s3-2.9 3-6.5S13.8 7 12 7z"/>'
                '<path d="M12 7V4.5c0-1 .8-1.5 2-1.5"/>',
+    "gauge": '<path d="M12 14l4-4"/><path d="M3.3 19a9 9 0 1 1 17.4 0"/>',
     "chat": '<path d="M21 12a8 8 0 0 1-11.6 7.1L3 21l1.9-6.4A8 8 0 1 1 21 12z"/>',
     "alert": '<path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 '
              '1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>',
@@ -215,6 +221,12 @@ def stylesheet(font):
     QLineEdit#rename {{ padding: 2px 6px; font-weight: 600; border-radius: 6px; }}
     QScrollArea {{ background: transparent; border: none; }}
     QScrollArea > QWidget > QWidget {{ background: transparent; }}
+    QSlider::groove:horizontal {{ height: 6px; background: {BORDER}; border-radius: 3px; }}
+    QSlider::sub-page:horizontal {{ background: {ACCENT}; border-radius: 3px; }}
+    QSlider::sub-page:horizontal:disabled {{ background: #3a4356; }}
+    QSlider::handle:horizontal {{ background: {TEXT}; width: 16px; margin: -5px 0;
+        border-radius: 8px; }}
+    QSlider::handle:horizontal:disabled {{ background: {MUTED}; }}
     QScrollBar:vertical {{ background: transparent; width: 10px; margin: 4px 2px; }}
     QScrollBar::handle:vertical {{ background: #2a3140; border-radius: 3px; min-height: 36px; }}
     QScrollBar::handle:vertical:hover {{ background: #3a4356; }}
@@ -798,6 +810,65 @@ class SettingRow(QWidget):
 
     def set_on(self, on):
         self.badge.set_color(ACCENT if on else MUTED)
+
+
+class FpsRow(QWidget):
+    """A window's maximum frame rate: a slider, and a Relaunch button when the game needs a
+    restart to use the new value."""
+
+    changed = Signal(int)
+    relaunch = Signal()
+
+    def __init__(self):
+        super().__init__()
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 8, 0, 8)
+        row.setSpacing(12)
+        self.badge = IconBadge("gauge")
+        row.addWidget(self.badge, 0, Qt.AlignTop)
+        col = QVBoxLayout()
+        col.setSpacing(4)
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        top.addWidget(label("Max FPS", "title"))
+        top.addStretch(1)
+        self.value = label("", "title")
+        top.addWidget(self.value)
+        col.addLayout(top)
+        self.slider = QSlider(Qt.Horizontal)
+        self.slider.setRange(accounts.FPS_MIN, accounts.FPS_MAX)
+        self.slider.setSingleStep(1)
+        self.slider.setPageStep(5)
+        self.slider.valueChanged.connect(self._moved)
+        self.slider.sliderReleased.connect(lambda: self.changed.emit(self.slider.value()))
+        col.addWidget(self.slider)
+        bottom = QHBoxLayout()
+        bottom.setSpacing(8)
+        self.subtitle = label("", "small", wrap=True)
+        bottom.addWidget(self.subtitle, 1)
+        self.button = button("Relaunch", self.relaunch.emit, icon_name="refresh",
+                             tip="Close this window and open it again in the same server, so the "
+                                 "game uses the new frame rate")
+        self.button.hide()
+        bottom.addWidget(self.button)
+        col.addLayout(bottom)
+        row.addLayout(col, 1)
+
+    def _moved(self, value):
+        self.value.setText(f"{value} FPS")
+        if not self.slider.isSliderDown():  # keyboard or a click on the track
+            self.changed.emit(value)
+
+    def show_state(self, value, text, needs_relaunch, enabled=True):
+        self.slider.blockSignals(True)
+        self.slider.setValue(value)
+        self.slider.blockSignals(False)
+        self.slider.setEnabled(enabled)
+        self.value.setText(f"{value} FPS")
+        self.subtitle.setText(text)
+        self.button.setVisible(needs_relaunch)
+        self.button.setEnabled(True)
+        self.badge.set_color(ACCENT if enabled else MUTED)
 
 
 class WindowTile(QFrame):
@@ -1644,10 +1715,8 @@ class App(QMainWindow):
         self.events_seen = 0
         self.discord_on = True
         self.detecting = {}  # hwnd -> look for Hallows' Eve in it (on by default)
-        self.anti_disconnect = {}  # hwnd -> reconnect / close the "Welcome Back~" popup
         # Kept by Roblox process ID while the app is open (e.g. across Change windows).
         self.session_detect_off = set()
-        self.session_anti_off = set()
         self.private_servers = core.load_private_servers()  # pid -> private server link
         self.popups = self.notifier = self.equipper = self.rebirther = None
         self.rebirth_on = {}  # hwnd -> auto rebirth switched on
@@ -1685,6 +1754,20 @@ class App(QMainWindow):
         self.account_pids = {}  # user ID -> PID of the Roblox window launched for it
         # Follow event: accounts move to the private server that has the event.
         self.follow_on = self._saved_follow()
+        # Reopen watched windows that freeze or crash, in their server with their switches.
+        self.auto_relaunch_on = self._saved_setting("auto_relaunch", True)
+        # Reconnect after disconnects and close the game's popups, in every window.
+        self.anti_on = self._saved_setting("anti_disconnect", True)
+        self.auto_relaunch_tries = {}  # user ID -> when it was reopened lately
+        self.auto_relaunch_due = {}  # user ID -> its saved window, waiting for the timer
+        # Maximum frame rate: written to Roblox's settings file just before a launch. Launches
+        # wanting the same value start together; others wait their turn.
+        self.fps_running = {}  # PID -> the frame rate its Roblox started with
+        self.fps_cond = threading.Condition()
+        self.fps_key = None  # what the file holds for the launches holding it ("own": untouched)
+        self.fps_holders = 0
+        self.fps_restore = None  # (value, read-only) to put back once no launch holds it
+        self.fps_own = accounts.read_framerate_cap()  # Roblox's own setting
         self.master_on = self._saved_master()  # the master switch: off stops everything
         self.paused = threading.Event()  # set while it's off; the monitor thread reads it
         if not self.master_on:
@@ -1721,10 +1804,10 @@ class App(QMainWindow):
         self.setWindowTitle("Hallows' Eve Detector")
         if core.ICON_PATH.exists():
             self.setWindowIcon(QIcon(str(core.ICON_PATH)))
-        self.setMinimumSize(900, 760)
+        self.setMinimumSize(900, 870)
         self._build()
         self._style_accounts()
-        self._toggle_trim()  # starts the RAM trim timer (switch is on by default)
+        self._start_trim()  # the RAM trim is always on
         self._style_follow()
         self._style_master()
         self.follow_timer = QTimer(self)
@@ -1834,13 +1917,13 @@ class App(QMainWindow):
         nav_scroll.setStyleSheet("QScrollArea { background: transparent; }")
         nav_scroll.viewport().setAutoFillBackground(False)
         nav_scroll.setWidget(nav_host)
-        nav_scroll.setMinimumHeight(50)
+        nav_scroll.setMinimumHeight(110)
         col.addWidget(nav_scroll, 4)
 
         accts = QFrame()
         accts.setObjectName("stat")
         arow = QHBoxLayout(accts)
-        arow.setContentsMargins(12, 10, 12, 10)
+        arow.setContentsMargins(12, 7, 12, 7)
         arow.setSpacing(10)
         arow.addWidget(IconBadge("users", ACCENT, 30))
         acol = QVBoxLayout()
@@ -1853,14 +1936,37 @@ class App(QMainWindow):
                                    tip="Sign in to Roblox accounts and launch them into servers")
         arow.addWidget(self.accounts_btn)
         col.addWidget(accts)
-        col.addSpacing(12)
+        col.addSpacing(8)
+
+        anti = QFrame()
+        anti.setObjectName("stat")
+        anti.setToolTip("In every watched window: reconnect after a disconnect, claim Daily "
+                        "Rewards and close the Welcome Back popup (it hides the hotbar, so "
+                        "equipping can't work while it's open)")
+        anrow = QHBoxLayout(anti)
+        anrow.setContentsMargins(12, 7, 12, 7)
+        anrow.setSpacing(10)
+        self.anti_badge = IconBadge("shield", MUTED, 30)
+        anrow.addWidget(self.anti_badge)
+        ancol = QVBoxLayout()
+        ancol.setSpacing(0)
+        ancol.addWidget(label("Anti Disconnect", "title"))
+        self.anti_sub = label("Off", "small")
+        ancol.addWidget(self.anti_sub)
+        anrow.addLayout(ancol, 1)
+        self.anti_toggle = Toggle(self.anti_on)  # on unless switched off before
+        self.anti_toggle.clicked.connect(lambda *_: self._toggle_popups())
+        anrow.addWidget(self.anti_toggle)
+        col.addWidget(anti)
+        col.addSpacing(8)
+        self._style_popups()
 
         trim = QFrame()
         trim.setObjectName("stat")
         trim.setToolTip("Frees the memory your Roblox windows aren't using right now, every "
                         f"{TRIM_EVERY // 60} minutes (what the F6 ram dump hotkey does)")
         trow = QHBoxLayout(trim)
-        trow.setContentsMargins(12, 10, 12, 10)
+        trow.setContentsMargins(12, 7, 12, 7)
         trow.setSpacing(10)
         self.trim_badge = IconBadge("chip", MUTED, 30)
         trow.addWidget(self.trim_badge)
@@ -1870,11 +1976,8 @@ class App(QMainWindow):
         self.trim_sub = label("Off", "small")
         tcol.addWidget(self.trim_sub)
         trow.addLayout(tcol, 1)
-        self.trim_toggle = Toggle(True)  # on by default
-        self.trim_toggle.clicked.connect(lambda *_: self._toggle_trim())
-        trow.addWidget(self.trim_toggle)
         col.addWidget(trim)
-        col.addSpacing(12)
+        col.addSpacing(8)
 
         follow = QFrame()
         follow.setObjectName("stat")
@@ -1882,7 +1985,7 @@ class App(QMainWindow):
                           "saved accounts' windows in other servers and reopen them there. They "
                           "go back when it ends. Needs a server link on the window with the event.")
         frow = QHBoxLayout(follow)
-        frow.setContentsMargins(12, 10, 12, 10)
+        frow.setContentsMargins(12, 7, 12, 7)
         frow.setSpacing(10)
         self.follow_badge = IconBadge("server", MUTED, 30)
         frow.addWidget(self.follow_badge)
@@ -1896,7 +1999,34 @@ class App(QMainWindow):
         self.follow_toggle.clicked.connect(lambda *_: self._toggle_follow())
         frow.addWidget(self.follow_toggle)
         col.addWidget(follow)
-        col.addSpacing(12)
+        col.addSpacing(8)
+        relaunch = QFrame()
+        relaunch.setObjectName("stat")
+        relaunch.setToolTip("When a watched window of a saved account freezes or crashes, open it "
+                            "again in its server with the same switches. Not when you close it "
+                            f"yourself. Gives up on an account after {AUTO_RELAUNCH_TRIES} tries in "
+                            f"{AUTO_RELAUNCH_WINDOW // 60} minutes.")
+        rrow = QHBoxLayout(relaunch)
+        rrow.setContentsMargins(12, 7, 12, 7)
+        rrow.setSpacing(10)
+        self.relaunch_badge = IconBadge("refresh", MUTED, 30)
+        rrow.addWidget(self.relaunch_badge)
+        rcol = QVBoxLayout()
+        rcol.setSpacing(0)
+        rcol.addWidget(label("Reopen crashes", "title"))
+        self.relaunch_sub = label("Off", "small")
+        rcol.addWidget(self.relaunch_sub)
+        rrow.addLayout(rcol, 1)
+        self.relaunch_toggle = Toggle(self.auto_relaunch_on)  # on unless switched off before
+        self.relaunch_toggle.clicked.connect(lambda *_: self._toggle_auto_relaunch())
+        rrow.addWidget(self.relaunch_toggle)
+        col.addWidget(relaunch)
+        col.addSpacing(8)
+        self._style_auto_relaunch()
+        self.auto_relaunch_timer = QTimer(self)
+        self.auto_relaunch_timer.setSingleShot(True)
+        self.auto_relaunch_timer.setInterval(AUTO_RELAUNCH_DELAY * 1000)
+        self.auto_relaunch_timer.timeout.connect(self._auto_relaunch)
         self.trim_timer = QTimer(self)
         self.trim_timer.setInterval(TRIM_EVERY * 1000)
         self.trim_timer.timeout.connect(self._trim_ram)
@@ -1917,12 +2047,12 @@ class App(QMainWindow):
             stats.addWidget(box)
             self.stats[key] = value
         col.addLayout(stats)
-        col.addSpacing(12)
+        col.addSpacing(8)
 
         discord = QFrame()
         discord.setObjectName("stat")
         drow = QHBoxLayout(discord)
-        drow.setContentsMargins(12, 10, 12, 10)
+        drow.setContentsMargins(12, 7, 12, 7)
         drow.setSpacing(10)
         self.discord_badge = IconBadge("chat", MUTED, 30)
         drow.addWidget(self.discord_badge)
@@ -1974,6 +2104,13 @@ class App(QMainWindow):
             old.deleteLater()
 
     @staticmethod
+    def _saved_setting(key, default):
+        try:
+            return bool(json.loads(core.UI_SETTINGS_PATH.read_text()).get(key, default))
+        except (OSError, ValueError, AttributeError):
+            return default
+
+    @staticmethod
     def _saved_follow():
         try:
             return bool(json.loads(core.UI_SETTINGS_PATH.read_text()).get("follow_event"))
@@ -2017,6 +2154,8 @@ class App(QMainWindow):
                 "geometry": f"{normal.width()}x{normal.height()}+{normal.x()}+{normal.y()}",
                 "maximized": self.isMaximized(),
                 "follow_event": self.follow_on,
+                "auto_relaunch": self.auto_relaunch_on,
+                "anti_disconnect": self.anti_on,
                 "detector_on": self.master_on}))
         except OSError:
             pass
@@ -2155,7 +2294,7 @@ class App(QMainWindow):
         if auto is not None and any(self.chosen.values()):
             self.start_watching()
             for note in self.follow_notes:
-                self._log(note, "start")
+                self._log(*(note if isinstance(note, tuple) else (note, "start")))
             self.follow_notes = []
             if auto[1]:
                 self._log(auto[1])
@@ -2215,7 +2354,7 @@ class App(QMainWindow):
         self.active = set()
         self.names = {hwnd: name for hwnd, name, _ in selected}
         self.rows, self.slots, self.simulated, self.mutated = {}, {}, {}, {}
-        self.rebirth_on, self.detecting, self.anti_disconnect = {}, {}, {}
+        self.rebirth_on, self.detecting = {}, {}
         self._clear_nav()
         self.nav_empty.hide()
         self.manage_btn.setEnabled(True)
@@ -2237,9 +2376,7 @@ class App(QMainWindow):
             self.slots[hwnd] = list(self.session_slots.get(pid, []))
             self.rebirth_on[hwnd] = pid in self.session_rebirth
             self.detecting[hwnd] = pid not in self.session_detect_off
-            self.anti_disconnect[hwnd] = pid not in self.session_anti_off
             self._style_detection(hwnd)
-            self._style_popups(hwnd)
             self._style_hide(hwnd)
             self._style_slot(hwnd)
             self._style_rebirth(hwnd)
@@ -2277,7 +2414,7 @@ class App(QMainWindow):
             self.equipper.mutated = {h: m for h, m in old_equipper.mutated.items() if h in self.rows}
         self.popups = core.PopupCloser(
             on_action=lambda ok, text: self.events.put(("hotbar", run, ok, text)))
-        self.popups.enabled_for = dict(self.anti_disconnect)
+        self.popups.enabled = self.anti_on
         self.rebirther = core.AutoRebirth(
             on_action=lambda ok, text: self.events.put(("rebirth", run, ok, text)),
             on_reading=lambda hwnd, text: self.events.put(("rebirth_reading", run, hwnd, text)))
@@ -2403,12 +2540,6 @@ class App(QMainWindow):
                                 "Watch this window for the event", detect)
         auto_col.addWidget(detect_row)
         auto_col.addWidget(divider())
-        anti = Toggle(True)
-        anti.clicked.connect(lambda *_, h=hwnd: self._toggle_popups(h))
-        anti_row = SettingRow("shield", "Anti Disconnect",
-                              "Reconnect, and close the Welcome Back popup", anti)
-        auto_col.addWidget(anti_row)
-        auto_col.addWidget(divider())
         rebirth = Toggle(False)
         rebirth.clicked.connect(lambda *_, h=hwnd: self._toggle_rebirth(h))
         rebirth_row = SettingRow("repeat", "Auto rebirth", "Rebirth whenever the cash covers it",
@@ -2421,6 +2552,11 @@ class App(QMainWindow):
         info_row.addWidget(button("Rebirth log", lambda h=hwnd: self._show_rebirth_log(h),
                                   icon_name="list"))
         auto_col.addLayout(info_row)
+        auto_col.addWidget(divider())
+        fps_row = FpsRow()
+        fps_row.changed.connect(lambda v, h=hwnd: self._set_fps(h, v))
+        fps_row.relaunch.connect(lambda h=hwnd: self._relaunch_for_fps(h))
+        auto_col.addWidget(fps_row)
         auto_col.addWidget(divider())
         ping = Toggle(True)
         ping.clicked.connect(lambda *_, h=hwnd: self._toggle_ping(h))
@@ -2484,10 +2620,11 @@ class App(QMainWindow):
             "panel": panel, "label": name, "pid": pid, "title": title, "badge": badge,
             "left": left, "caption": caption, "left_s": None, "image": image, "hide": hide,
             "live": live, "grid": grid, "auto": auto, "detect": detect, "detect_row": detect_row,
-            "anti": anti, "anti_row": anti_row, "rebirth": rebirth, "rebirth_row": rebirth_row,
-            "rebirth_info": rebirth_info, "ping": ping, "ping_row": ping_row,
+            "rebirth": rebirth, "rebirth_row": rebirth_row,
+            "rebirth_info": rebirth_info, "ping": ping, "ping_row": ping_row, "fps_row": fps_row,
             "slot": slot, "strip": strip, "summary": summary, "warning": warning,
             "server_entry": server_entry, "server_hint": server_hint, "nav": nav, "wide": None}
+        self._show_fps(hwnd)
 
     def _layout_panels(self):
         """Live view and automation side by side in wide windows, stacked in narrow ones."""
@@ -2750,24 +2887,21 @@ class App(QMainWindow):
         widgets["detect_row"].subtitle.setText("Watching this window for the event" if on
                                                else "Off: this window isn't checked")
 
-    def _toggle_popups(self, hwnd):
-        on = self.anti_disconnect[hwnd] = not self.anti_disconnect.get(hwnd, True)
-        pid, name = self.rows[hwnd]["pid"], self.rows[hwnd]["label"]
-        (self.session_anti_off.discard if on else self.session_anti_off.add)(pid)
+    def _toggle_popups(self):
+        self.anti_on = self.anti_toggle.isChecked()
         if self.popups:
-            self.popups.enabled_for[hwnd] = on
-        self._log(f"{name}: Anti Disconnect on: reconnecting after disconnects and closing the "
-                  "'Welcome Back' popup automatically." if on
-                  else f"{name}: Anti Disconnect off: not reconnecting or closing the 'Welcome "
-                       "Back' popup (it hides the hotbar, so equipping can't work while it's open).",
-                  None if on else "end")
-        self._style_popups(hwnd)
+            self.popups.enabled = self.anti_on
+        self._save_geometry()
+        self._log("Anti Disconnect on: reconnecting after disconnects and closing popups in "
+                  "every window." if self.anti_on
+                  else "Anti Disconnect off: not reconnecting or closing popups in any window "
+                       "(the Welcome Back popup hides the hotbar, so equipping can't work while "
+                       "it's open).", None if self.anti_on else "end")
+        self._style_popups()
 
-    def _style_popups(self, hwnd):
-        on = self.anti_disconnect.get(hwnd, True)
-        widgets = self.rows[hwnd]
-        widgets["anti"].setChecked(on)
-        widgets["anti_row"].set_on(on)
+    def _style_popups(self):
+        self.anti_sub.setText("Every window" if self.anti_on else "Off")
+        self.anti_badge.set_color(ACCENT if self.anti_on else MUTED)
 
     def _toggle_rebirth(self, hwnd):
         on = not self.rebirth_on.get(hwnd)
@@ -3037,7 +3171,8 @@ class App(QMainWindow):
             self.launches_pending += 1
             self.launching.add(user_id)
             why = "Follow event" if to_link else "Relaunch"
-            self.launch_queue.put((user_id, cookie, link, account["name"], close, wanted, why))
+            self.launch_queue.put((user_id, cookie, link, account["name"], close, wanted, why,
+                                   account.get("fps")))
         if self.launcher is None:
             self.launcher = [threading.Thread(target=self._launch_worker, daemon=True)
                              for _ in range(LAUNCH_AT_ONCE)]
@@ -3078,8 +3213,9 @@ class App(QMainWindow):
 
     def _launch_worker(self):
         while True:
-            user_id, cookie, link, name, close, wanted, why = self.launch_queue.get()
+            user_id, cookie, link, name, close, wanted, why, fps = self.launch_queue.get()
             tracker = accounts.new_tracker()
+            holding = False
             try:
                 def post(text, color=MUTED):
                     self.events.put(("acct_status", None, user_id, text, color))
@@ -3115,13 +3251,19 @@ class App(QMainWindow):
                     uri = ready["uri"]
 
                 accounts.allow_multiple_roblox()  # quick once the app owns the lock
+                if fps is not None:
+                    post(f"Setting the frame rate to {fps} FPS…")
+                started_fps = self._take_fps(fps)
+                holding = True
                 with self.launch_lock:
                     self.launch_waits.add(tracker)
                 before = {pid for _, pid, _ in core.find_roblox_windows()}
+                launched_at = time.time()
                 accounts.launch(cookie, link, progress=post, tracker=tracker, uri=uri)
                 post("Waiting for the Roblox window…")
-                self.events.put(("acct_window", None, user_id, name, link,
-                                 self._find_launched_window(tracker, before)))
+                pid = self._find_launched_window(tracker, before)
+                self.events.put(("acct_window", None, user_id, name, link, pid,
+                                 self._launched_fps(pid, started_fps, launched_at)))
             except accounts.AccountError as e:
                 post(str(e), DANGER)
             except Exception as e:  # never let one launch stop the ones after it
@@ -3129,12 +3271,16 @@ class App(QMainWindow):
             finally:
                 with self.launch_lock:
                     self.launch_waits.discard(tracker)
+                if holding:
+                    self._release_fps()
                 self.events.put(("acct_done", None, user_id))
                 self.launch_queue.task_done()
 
-    def _account_window(self, user_id, name, link, pid):
+    def _account_window(self, user_id, name, link, pid, fps=None):
         """A launched account's Roblox window showed up: name it after the account and give
         it the account's private server link (for the Discord ping)."""
+        if pid is not None and fps is not None:
+            self.fps_running[pid] = fps
         if pid is None:
             self._set_account_status(user_id, f"Roblox was started, but no new window showed up "
                                      f"within {accounts.WINDOW_WAIT} s.", WARN)
@@ -3172,7 +3318,7 @@ class App(QMainWindow):
         switches. Returns whether the old window was being watched."""
         if old in self.session_slots:
             self.session_slots[new] = self.session_slots.pop(old)
-        for kept in (self.session_rebirth, self.session_detect_off, self.session_anti_off):
+        for kept in (self.session_rebirth, self.session_detect_off):
             if old in kept:
                 kept.discard(old)
                 kept.add(new)
@@ -3224,7 +3370,6 @@ class App(QMainWindow):
                 or self.private_servers.get(pid, "").strip(),
                 "slots": list(self.slots.get(hwnd, [])), "rebirth": bool(self.rebirth_on.get(hwnd)),
                 "detect": self.detecting.get(hwnd, True),
-                "anti_disconnect": self.anti_disconnect.get(hwnd, True),
                 "hidden": core.is_hidden(hwnd)})
         if not windows:
             return
@@ -3232,7 +3377,7 @@ class App(QMainWindow):
         # those switches all start off, and bringing them back is what the button is for.
         if not self.session_begun:
             self.session_begun = bool(self.account_pids) or any(
-                w["slots"] or w["rebirth"] or not w["detect"] or not w["anti_disconnect"]
+                w["slots"] or w["rebirth"] or not w["detect"]
                 for w in windows)
             if not self.session_begun:
                 return
@@ -3241,7 +3386,7 @@ class App(QMainWindow):
             windows += [w for w in self.session.get("windows", [])
                         if w["id"] not in listed and w["id"] not in users.values()
                         and self.accounts.get(w["id"]) is not None]
-        session = {"windows": windows, "others": others, "trim": self.trim_toggle.isChecked(),
+        session = {"windows": windows, "others": others,
                    "discord": self.discord_on}
         self.session_new = False
         if session != {k: v for k, v in self.session.items() if k != "saved"}:
@@ -3258,8 +3403,6 @@ class App(QMainWindow):
         (self.session_rebirth.add if saved.get("rebirth") else self.session_rebirth.discard)(pid)
         (self.session_detect_off.discard if saved.get("detect", True)
          else self.session_detect_off.add)(pid)
-        (self.session_anti_off.discard if saved.get("anti_disconnect", True)
-         else self.session_anti_off.add)(pid)
         if saved.get("hidden"):
             self.rehide.add(pid)
         if saved.get("label"):
@@ -3295,10 +3438,7 @@ class App(QMainWindow):
                 launching.append(saved)
         # From here on the record stays as it is until these are open.
         self.session_new, self.session_begun = False, True
-        trim, discord = self.session.get("trim"), self.session.get("discord")
-        if trim is not None and trim != self.trim_toggle.isChecked():
-            self.trim_toggle.setChecked(trim)
-            self._toggle_trim()
+        discord = self.session.get("discord")
         if discord is not None:
             self.discord_on = discord
             if self.notifier:
@@ -3386,12 +3526,196 @@ class App(QMainWindow):
             kind, text = "detector", f"Closed by this app ({why})"
         name = self.window_names.get(pid) or f"PID {pid}"
         ran = core.fmt_span(ran_for)
-        core.record_window_close(name, pid, ran, kind, text, last_active,
-                                 self.trim_toggle.isChecked())
+        core.record_window_close(name, pid, ran, kind, text, last_active, True)
         active = (f" Last active {time.strftime('%H:%M:%S', time.localtime(last_active))}."
                   if kind == "froze" and last_active else "")
         self._log(f"Window closed: {name} (ran {ran}). {text}.{active}",
                   None if kind in ("closed", "detector") else "error")
+        if kind in AUTO_RELAUNCH_KINDS:
+            self._queue_auto_relaunch(pid, name)
+
+    def _kept_log(self, text, tag=None):
+        """A feed line that's shown again after watching restarts (reopening a window does that)."""
+        self._log(text, tag)
+        self.follow_notes.append((text, tag))
+
+    def _queue_auto_relaunch(self, pid, name):
+        """A watched window froze or crashed: reopen it after AUTO_RELAUNCH_DELAY seconds, as
+        Relaunch previous session would, unless it keeps happening."""
+        if not (self.master_on and self.auto_relaunch_on):
+            return
+        user_id = next((u for u, p in self.account_pids.items() if p == pid), None)
+        if user_id is None:
+            user_id = next((a["id"] for a in self.accounts.accounts
+                            if core.clean_window_name(a["name"]) == self.window_names.get(pid)), None)
+        saved = next((w for w in self.session.get("windows", []) if w["id"] == user_id), None)
+        if user_id is None or saved is None:
+            self._kept_log(f"Reopen crashes: {name} isn't a saved account's watched window, so it "
+                           "can't be reopened.")
+            return
+        now = time.monotonic()
+        tries = [t for t in self.auto_relaunch_tries.get(user_id, []) if now - t < AUTO_RELAUNCH_WINDOW]
+        if len(tries) >= AUTO_RELAUNCH_TRIES:
+            self.auto_relaunch_tries[user_id] = tries
+            self._kept_log(f"Reopen crashes: @{saved['name']} closed {len(tries) + 1} times in "
+                           f"{AUTO_RELAUNCH_WINDOW // 60} minutes, so it isn't reopened again. "
+                           "Use Relaunch previous session once it's sorted.", "error")
+            return
+        tries.append(now)
+        self.auto_relaunch_tries[user_id] = tries
+        self.auto_relaunch_due[user_id] = dict(saved)
+        self._kept_log(f"Reopen crashes: reopening @{saved['name']} in {AUTO_RELAUNCH_DELAY} s "
+                       f"(try {len(tries)} of {AUTO_RELAUNCH_TRIES}).")
+        self.auto_relaunch_timer.start()  # restarts, so windows closing together reopen together
+
+    def _auto_relaunch(self):
+        if not (self.master_on and self.auto_relaunch_on):
+            self.auto_relaunch_due = {}
+            return
+        if self.launches_pending or self.follow_test:
+            self.auto_relaunch_timer.start()  # after the launch in progress
+            return
+        due, self.auto_relaunch_due = self.auto_relaunch_due, {}
+        for user_id, saved in due.items():
+            if self.accounts.get(user_id) is None or self.account_pid(user_id) is not None:
+                continue  # deleted, or already open again
+            link = saved.get("link") or None
+            if self.follow_target and user_id in self.follow_home:
+                link = self.follow_target  # moved by Follow event: back to the event
+            self.session_restore[user_id] = saved
+            self._launch_accounts([user_id], to_link=link)
+        if not self.launches_pending:  # none could be queued: _launch_accounts said why
+            self.session_restore = {}
+
+    def _toggle_auto_relaunch(self):
+        self.auto_relaunch_on = self.relaunch_toggle.isChecked()
+        if not self.auto_relaunch_on:
+            self.auto_relaunch_due = {}
+            self.auto_relaunch_timer.stop()
+        self._save_geometry()
+        self._style_auto_relaunch()
+        self._log("Reopen crashes on: watched windows that freeze or crash open again in their "
+                  "server." if self.auto_relaunch_on else "Reopen crashes off.")
+
+    def _style_auto_relaunch(self):
+        self.relaunch_sub.setText("Reopens windows" if self.auto_relaunch_on else "Off")
+        self.relaunch_badge.set_color(ACCENT if self.auto_relaunch_on else MUTED)
+
+    def _take_fps(self, fps):
+        """Make Roblox's settings file hold this launch's frame rate (None: Roblox's own
+        setting) and keep it there until _release_fps. Returns the frame rate it starts with,
+        or None if that isn't known. On the launch thread."""
+        key = "own" if fps is None else fps
+        with self.fps_cond:
+            while self.fps_holders and self.fps_key != key:
+                self.fps_cond.wait()
+            if not self.fps_holders:
+                path = accounts.roblox_settings_path()
+                if key == "own":
+                    self.fps_own = accounts.read_framerate_cap(path)
+                else:
+                    self.fps_restore = (accounts.read_framerate_cap(path),
+                                        accounts.settings_read_only(path))
+                    if self.fps_restore[0] is None or not accounts.write_framerate_cap(
+                            fps, path, read_only=True):
+                        self.fps_restore = None
+                        key = "own"  # no settings file to change: Roblox's own setting
+                        self.events.put(("acct_note", None, "Couldn't set the frame rate: Roblox's "
+                                         "settings file wasn't found. Open Roblox once first."))
+                    # Roblox's background tray process is never closed to stop it taking a
+                    # launch over: ending it leaves Roblox pointing at its gone window, and
+                    # every Roblox started after that crashes at once. A launch it takes keeps
+                    # its frame rate, which _launched_fps notices.
+                self.fps_key = key
+            self.fps_holders += 1
+            return self.fps_own if self.fps_key == "own" else self.fps_key
+
+    @staticmethod
+    def _launched_fps(pid, started_fps, launched_at):
+        """The frame rate a launched window runs at: the one set for its launch, unless an
+        older Roblox process (the background tray one) took the launch over. That one read the
+        settings file when it started, so its frame rate isn't known (None)."""
+        if pid is None or started_fps is None:
+            return None
+        start = core.process_start(pid)
+        if start is not None and start < launched_at - 2:
+            return None
+        return started_fps
+
+    def _release_fps(self):
+        """A launch no longer needs the settings file: once none do, Roblox's own setting goes
+        back, so a Roblox opened by hand still uses it. Roblox reads the file as it starts up,
+        so it's held a little longer, without holding up the launch itself."""
+        timer = threading.Timer(FPS_HOLD, self._release_fps_now)
+        timer.daemon = True
+        timer.start()
+
+    def _release_fps_now(self):
+        with self.fps_cond:
+            self.fps_holders -= 1
+            if not self.fps_holders:
+                if self.fps_restore is not None:
+                    value, read_only = self.fps_restore
+                    accounts.write_framerate_cap(value, read_only=read_only)
+                    self.fps_restore = None
+                self.fps_key = None
+                self.fps_cond.notify_all()
+
+    def _fps_account(self, hwnd):
+        widgets = self.rows.get(hwnd)
+        if widgets is None:
+            return None
+        return self._accounts_by_pid({widgets["pid"]}).get(widgets["pid"])
+
+    def _show_fps(self, hwnd):
+        widgets = self.rows.get(hwnd)
+        if widgets is None:
+            return
+        row, pid = widgets["fps_row"], widgets["pid"]
+        user_id = self._fps_account(hwnd)
+        running = self.fps_running.get(pid)
+        own = self.fps_own
+        clamp = lambda v: max(accounts.FPS_MIN, min(accounts.FPS_MAX, v))  # noqa: E731
+        if user_id is None:
+            row.show_state(clamp(running or own or accounts.FPS_MAX),
+                           "Only for saved accounts: open this window from Accounts to set it.",
+                           False, enabled=False)
+            return
+        want = self.accounts.get(user_id).get("fps")
+        if want is None:
+            now = running or own
+            row.show_state(clamp(now or accounts.FPS_MAX),
+                           f"Roblox's own setting ({now} FPS)." if now else "Roblox's own setting.",
+                           False)
+        elif running == want:
+            row.show_state(want, f"Running at {want} FPS.", False)
+        else:
+            row.show_state(want, f"Set to {want} FPS: relaunch the game to use it"
+                           + (f" (running at {running} FPS)." if running else "."), True)
+        if user_id in self.launching:
+            row.button.setEnabled(False)
+
+    def _set_fps(self, hwnd, value):
+        user_id = self._fps_account(hwnd)
+        if user_id is None:
+            return
+        self.accounts.set_fps(user_id, value)
+        for other in self.rows:
+            if self._fps_account(other) == user_id:
+                self._show_fps(other)
+
+    def _relaunch_for_fps(self, hwnd):
+        user_id = self._fps_account(hwnd)
+        if user_id is None:
+            return
+        pid = self.rows[hwnd]["pid"]
+        # A window Follow event moved stays in the event's server.
+        link = self.private_servers.get(pid) if user_id in self.follow_home else None
+        self.rows[hwnd]["fps_row"].button.setEnabled(False)
+        self.rows[hwnd]["fps_row"].subtitle.setText("Relaunching…")
+        self._log(f"Max FPS: relaunching @{self.accounts.get(user_id)['name']} at "
+                  f"{self.accounts.get(user_id).get('fps')} FPS.")
+        self._launch_accounts([user_id], relaunch=True, to_link=link)
 
     def _keep_roblox_lock(self):
         while True:
@@ -3668,19 +3992,13 @@ class App(QMainWindow):
 
     # ------------------------------------------------------------------ RAM trim
 
-    def _toggle_trim(self):
-        """On: trim every Roblox client's memory now and then every TRIM_EVERY seconds."""
-        on = self.trim_toggle.isChecked()
-        self.trim_badge.set_color(ACCENT if on else MUTED)
-        if on:
-            self.trim_timer.start()
-            self.trim_sub.setText(f"Every {TRIM_EVERY // 60} min")
-            self._log(f"Trim Roblox RAM on: every {TRIM_EVERY // 60} minutes.")
-            self._trim_ram()
-        else:
-            self.trim_timer.stop()
-            self.trim_sub.setText("Off")
-            self._log("Trim Roblox RAM off.", "end")
+    def _start_trim(self):
+        """Trim every Roblox client's memory now and then every TRIM_EVERY seconds. Always on."""
+        self.trim_badge.set_color(ACCENT)
+        self.trim_timer.start()
+        self.trim_sub.setText(f"Every {TRIM_EVERY // 60} min")
+        self._log(f"Trim Roblox RAM: every {TRIM_EVERY // 60} minutes.")
+        self._trim_ram()
 
     def _trim_ram(self):
         """Same as the F6 hotkey: trim every Roblox client's memory (on a worker thread)."""
@@ -3701,21 +4019,22 @@ class App(QMainWindow):
         """Show the last trim under the switch; only problems go in the activity feed, so a
         trim every two minutes doesn't flood it."""
         self.trim_busy = False
-        if not self.trim_toggle.isChecked():
-            return
         when = time.strftime("%H:%M")
         if error:
             self._log(f"RAM trim failed: {error}", "error")
-            short = "last trim failed"
+            short = "failed"
         elif not found:
-            short = "no Roblox clients"
+            short = "none open"
         elif trimmed == found:
-            short = f"{found} clients trimmed"
+            short = f"{found} trimmed"
         else:
             self._log(f"RAM trimmed for {trimmed} of {found} clients (the rest couldn't be "
                       "opened).", "error")
-            short = f"{trimmed} of {found} trimmed"
+            short = f"{trimmed}/{found} trimmed"
         self.trim_sub.setText(f"Every {TRIM_EVERY // 60} min · {short} {when}")
+        self.trim_sub.setToolTip(f"Last trim at {when}: " + (
+            "it failed" if error else "no Roblox clients were open" if not found
+            else f"{trimmed} of {found} Roblox clients trimmed"))
 
     # ------------------------------------------------------------------ updates
 

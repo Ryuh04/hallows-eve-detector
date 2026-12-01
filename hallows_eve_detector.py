@@ -402,6 +402,21 @@ class WindowStream:
     def on_closed(self):
         self.closed = True
 
+    def stop(self):
+        """End the capture and its threads (each capture keeps about 20). Off the caller's
+        thread, as the library waits for its capture thread to finish."""
+        self.closed = True
+        control, self.control = self.control, None
+        if control is not None:
+            threading.Thread(target=self._stop, args=(control,), daemon=True).start()
+
+    @staticmethod
+    def _stop(control):
+        try:
+            control.stop()
+        except Exception:
+            pass  # already ended with its window
+
     def latest(self):
         """Client area of the newest frame as an RGB image, or None if there's no fresh one."""
         with self._lock:
@@ -425,17 +440,39 @@ class WindowStream:
 
 # windows-capture crashes the whole process (access violation in
 # start_free_threaded) when a capture starts after every earlier capture was
-# stopped and OCR has run in between. So captures are never stopped: each
-# window gets one shared stream for the life of the program, and a slow capture
-# of the main monitor keeps a session alive even if every Roblox window closes.
+# stopped and OCR has run in between. So a slow capture of the main monitor is
+# started first and never stopped, keeping a session alive even if every Roblox
+# window closes. Each window gets one shared stream while it exists; once the
+# window is gone its capture is stopped, or its threads would pile up.
 _streams = {}  # hwnd -> WindowStream, or None if Graphics Capture failed for it
 _streams_lock = threading.Lock()
 _keepalive = None
 
 
+STREAM_PRUNE_EVERY = 10.0  # seconds between looks for captures of windows that have closed
+_pruned_at = 0.0
+
+
+def release_closed_streams():
+    """Stop the captures of windows that no longer exist. Safe while the keep-alive capture
+    runs (it's never stopped), which is what the crash below needs to stay away."""
+    with _streams_lock:
+        if not _keepalive:
+            return 0  # no keep-alive: stopping could leave no capture running
+        gone = [hwnd for hwnd in _streams if not user32.IsWindow(hwnd)]
+        for hwnd in gone:
+            stream = _streams.pop(hwnd)
+            if stream:
+                stream.stop()
+        return len(gone)
+
+
 def get_stream(hwnd):
     """The shared WindowStream for a window, or None if Graphics Capture isn't available."""
-    global _keepalive
+    global _keepalive, _pruned_at
+    if time.monotonic() - _pruned_at >= STREAM_PRUNE_EVERY:
+        _pruned_at = time.monotonic()
+        release_closed_streams()
     with _streams_lock:
         if _keepalive is None:
             _keepalive = _start_keepalive()

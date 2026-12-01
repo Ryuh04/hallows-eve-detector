@@ -37,6 +37,9 @@ COOKIE_NAME = ".ROBLOSECURITY"
 USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
               "Chrome/124.0 Safari/537.36")
 WINDOW_WAIT = 90  # seconds to wait for a launched Roblox window to appear
+FPS_MIN, FPS_MAX = 20, 60  # the range of a window's maximum frame rate
+ROBLOX_DIR = Path(os.environ.get("LOCALAPPDATA", "")) / "Roblox"
+FRAMERATE_RE = re.compile(r'(<int name="FramerateCap">)(-?\d+)(</int>)')
 
 
 class AccountError(Exception):
@@ -429,6 +432,13 @@ class AccountStore:
             account["watch"] = on
             self.save()
 
+    def set_fps(self, user_id, fps):
+        """The maximum frame rate this account's Roblox starts with (None: Roblox's own setting)."""
+        account = self.get(user_id)
+        if account is not None and account.get("fps") != fps:
+            account["fps"] = fps
+            self.save()
+
     def set_ticked(self, user_id, on):
         """Whether the account is ticked for Launch selected."""
         account = self.get(user_id)
@@ -760,3 +770,51 @@ class BrowserSignIn:
                     break
                 time.sleep(0.25)
             self.profile = None
+
+
+# --------------------------------------------------------------------------- #
+# Maximum frame rate: Roblox reads it from its settings file when it starts
+# --------------------------------------------------------------------------- #
+
+def roblox_settings_path():
+    """Roblox's own settings file (GlobalBasicSettings_<n>.xml, the newest one), or None."""
+    files = [p for p in ROBLOX_DIR.glob("GlobalBasicSettings_*.xml") if "studio" not in p.name.lower()]
+    return max(files, key=lambda p: p.stat().st_mtime) if files else None
+
+
+def read_framerate_cap(path=None):
+    """The Maximum Frame Rate in Roblox's settings file, or None if it can't be read."""
+    path = path or roblox_settings_path()
+    try:
+        found = FRAMERATE_RE.search(path.read_text(encoding="utf-8"))
+    except (OSError, AttributeError):
+        return None
+    return int(found.group(2)) if found else None
+
+
+def write_framerate_cap(fps, path=None, read_only=None):
+    """Set the Maximum Frame Rate that Roblox windows starting from now on use. `read_only`
+    sets the file's read-only mark afterwards (None keeps it as it was), so a Roblox window
+    closing meanwhile can't write its own value over it. True if it was written."""
+    path = path or roblox_settings_path()
+    try:
+        text = path.read_text(encoding="utf-8")
+        if not FRAMERATE_RE.search(text):
+            return False
+        was_read_only = not os.access(path, os.W_OK)
+        os.chmod(path, 0o666)
+        path.write_text(FRAMERATE_RE.sub(lambda m: f"{m.group(1)}{int(fps)}{m.group(3)}", text, 1),
+                        encoding="utf-8")
+        if was_read_only if read_only is None else read_only:
+            os.chmod(path, 0o444)
+        return True
+    except (OSError, AttributeError):
+        return False
+
+
+def settings_read_only(path=None):
+    path = path or roblox_settings_path()
+    try:
+        return not os.access(path, os.W_OK)
+    except (OSError, TypeError):
+        return False

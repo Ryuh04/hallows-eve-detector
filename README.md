@@ -4,9 +4,9 @@ A Windows app that watches your Roblox windows for the **Hallows' Eve** event an
 
 - **Detects the event** in each window (even behind other windows), with a countdown.
 - **Auto equip:** holds the characters you pick during the event, in the order you picked them, skipping any that already have Dracula, and unequips them when it ends.
-- **Anti Disconnect:** reconnects after a disconnect, closes the "Welcome Back" popup and clicks CLAIM on the "Daily Rewards" window.
+- **Anti Disconnect:** one switch at the bottom left for every window: reconnects after a disconnect, closes the "Welcome Back" popup and clicks CLAIM on the "Daily Rewards" window.
 - **Auto rebirth:** rebirths whenever your cash covers the next rebirth, with a log.
-- **Trim Roblox RAM:** frees memory your Roblox windows aren't using, every 2 minutes (on by default).
+- **Trim Roblox RAM:** frees memory your Roblox windows aren't using, every 2 minutes (always on).
 - **Discord ping** (optional) with each window's private server link. Switch it off per window to detect there without pinging.
 - **Account launcher:** save your Roblox accounts and launch each one straight into its private server, as many Roblox windows at once as you like.
 - **Follow event** (optional): when one private server gets the event, your other accounts' windows move there and go back when it ends.
@@ -34,7 +34,7 @@ The app keeps your settings in `%LOCALAPPDATA%\Hallows Eve Detector`, so you can
 1. Pick the Roblox windows to watch, then **Start watching**. Windows can sit behind others, but they can't be minimised.
 2. Each window gets a page with:
    - its live view;
-   - switches for detection, Anti Disconnect, Auto rebirth and **Discord ping** (turn the ping off to keep detecting in that window without pinging; it's remembered by window name, so an account's window keeps it across launches);
+   - switches for detection, Auto rebirth and **Discord ping** (turn the ping off to keep detecting in that window without pinging; it's remembered by window name, so an account's window keeps it across launches);
    - its hotbar: click characters there to auto equip them;
    - a box for the private server link.
 3. Double-click a window in the sidebar to rename it.
@@ -50,13 +50,17 @@ Click **Open** next to **Accounts** in the sidebar.
 3. Click an account's server box and pick the server it should join. Switch it the same way whenever you like. If that account's Roblox window is already open in another server, a **Relaunch** button appears: it closes the old window and opens the account in the new server.
 4. Click **Launch**, or tick several accounts and click **Launch selected**, or **Launch all**. Roblox opens signed in to that account and joins the server. Several accounts start at the same time, and accounts already open are skipped, as a second window would kick the first out of the game.
 
-**Relaunch previous session** opens the windows you were last watching again: each account in the server it was in, with the same window name, switches and hotbar slots, plus the sidebar's Discord and Trim RAM switches. Windows still open aren't reopened, they just get their settings back. Only saved accounts can be reopened. Once every window has closed, the next ones you open start a new record.
+**Relaunch previous session** opens the windows you were last watching again: each account in the server it was in, with the same window name, switches and hotbar slots, plus the sidebar's Discord switch. Windows still open aren't reopened, they just get their settings back. Only saved accounts can be reopened. Once every window has closed, the next ones you open start a new record.
 
 Every launch opens its own Roblox window: a small background process holds Roblox's one-window lock, so any number of Roblox windows run side by side, launched here or opened yourself, and they stay open when you close the app. It goes away by itself once the app and all Roblox windows are closed. If a Roblox was already open before the app started, the lock is left with it, because taking it would close that window: close Roblox and launch from the app to run several. The new window is named after the account and gets its private server link for the Discord ping. With the account's **Start watching** switch on (the default), the app starts watching it straight away.
 
 Sign-ins are saved in `accounts.json`, encrypted by Windows for your Windows user only, so the file is useless on any other PC. **Never share your cookie**: anyone who has it is signed in as you.
 
 ## Master switch
+
+**Max FPS** (in each window's Automation card) sets the highest frame rate that account's game runs at, from 20 to 60. Roblox only reads it when the game starts, so after changing it a **Relaunch** button reopens the game in the same server. The detector writes the value into Roblox's settings file just before each launch and puts your own setting back straight after, so a Roblox you open yourself is unchanged. Only saved accounts can have their own frame rate.
+
+**Reopen crashes** (on by default) opens a watched window of a saved account again when it freezes, crashes or disconnects for good: in the same server, with the same name and switches, about 10 seconds later. Windows you close yourself aren't reopened. If an account closes more than 3 times in 30 minutes it's left closed, and the feed says so.
 
 The **Detector on/off** switch under the picture at the top left stops everything the app does on its own: detection, Discord pings, equipping, auto rebirth, Anti Disconnect, Trim RAM and Follow event. Your Roblox windows stay open, and you can still launch accounts by hand. Switching it back on carries on with every switch as it was. The app remembers the setting, so it's still off the next time you open it.
 
