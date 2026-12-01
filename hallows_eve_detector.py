@@ -2667,6 +2667,9 @@ def log_to_file_without_console():
 
 
 def main():
+    import updater
+    if updater.relaunch_if_sharing_files():  # started by an old version's update: start clean
+        return
     log_to_file_without_console()
     ap = argparse.ArgumentParser(description="Detect the Hallows' Eve event in Roblox windows.")
     ap.add_argument("--all", action="store_true", help="watch every Roblox window (no GUI)")

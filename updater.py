@@ -245,12 +245,48 @@ def windowless_python():
     return str(quiet if quiet.exists() else exe)
 
 
+def fresh_exe_environment():
+    """This process's environment, minus what tells a PyInstaller exe it's a child of this
+    one. Without this, the new exe reuses this exe's unpacked files (the _MEI… folder),
+    which are deleted when this one quits: whatever it loads later (the OCR models) is
+    then missing ("No such file or directory: …_MEI…\\rapidocr\\default_models.yaml")."""
+    env = {k: v for k, v in os.environ.items()
+           if not k.upper().startswith("_PYI_") and k.upper() != "_MEIPASS2"}
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"  # PyInstaller 6.9+: start as a new program
+    return env
+
+
+SHARED_FILES_AGE = 60  # seconds; an exe's own unpacked files are only seconds old at start
+
+
+def relaunch_if_sharing_files():
+    """If this exe was started by an older version's Install and restart (before
+    fresh_exe_environment), it's running from that version's unpacked files, which vanish
+    when it quits. Spot that (the files are older than this process) and start again as a
+    fresh program. Returns True if the caller should quit straight away."""
+    if not FROZEN:
+        return False
+    try:
+        age = time.time() - os.path.getctime(sys._MEIPASS)
+    except (AttributeError, OSError):
+        return False
+    if age < SHARED_FILES_AGE:
+        return False
+    detached = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+    try:
+        subprocess.Popen([sys.executable] + sys.argv[1:], cwd=str(Path(sys.executable).parent),
+                         creationflags=detached, env=fresh_exe_environment())
+    except OSError:
+        return False
+    return True
+
+
 def restart(app_dir=APP_DIR):
     """Start a fresh copy of the app (without a console window); the caller then quits."""
     detached = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
     if FROZEN:
         subprocess.Popen([sys.executable], cwd=str(Path(sys.executable).parent),
-                         creationflags=detached)
+                         creationflags=detached, env=fresh_exe_environment())
     else:
         subprocess.Popen([windowless_python(), str(app_dir / "hallows_eve_detector.py")],
                          cwd=str(app_dir), creationflags=detached)
