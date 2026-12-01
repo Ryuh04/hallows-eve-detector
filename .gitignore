@@ -14,6 +14,8 @@ installed_version.json
 detector_output.log
 accounts.json
 no_ping.json
+odds_progress.json
+odds_progress.json.tmp
 accounts.json.tmp
 avatars/
 debug_captures/

@@ -1,5 +1,5 @@
 """
-The Hallows' Eve detector's window, built with Qt (PySide6).
+FAAR Multitool's window, built with Qt (PySide6).
 
 hallows_eve_detector.py does the watching (capture, OCR, equipping, rebirths,
 Discord); this file is only the window around it. It's started from there with
@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (QAbstractButton, QApplication, QDialog, QFrame, Q
                                QTableWidget, QTableWidgetItem, QTextEdit, QVBoxLayout, QWidget)
 
 import accounts
+import rarity_odds
 import updater
 
 core = None  # the detector module (hallows_eve_detector); set by run() or App()
@@ -39,6 +40,10 @@ core = None  # the detector module (hallows_eve_detector); set by run() or App()
 # --------------------------------------------------------------------------- #
 # Look
 # --------------------------------------------------------------------------- #
+
+# The name people see. The exe, its settings folder and the GitHub repo keep their old
+# Hallows' Eve names, so updates and saved settings carry on working.
+APP_NAME = "FAAR Multitool"
 
 BG = "#0b0d12"
 SIDEBAR = "#0f1218"
@@ -59,6 +64,9 @@ WARN = "#fbbf24"
 WARN_SOFT = "#2b2410"
 DANGER = "#f87171"
 DANGER_SOFT = "#2e1717"
+# The rarities' colours, after the game's Current Chances panel.
+RARITY_COLOURS = {"God": "#ff4d4d", "Omniscient": "#e0453a", "Apex": "#5b8cff",
+                  "Transcendent": "#ff9a3c", "Paradox": "#ffe14d"}
 
 THUMB_MAX = 720  # widest live preview kept (pixels); the view scales it smoothly
 TRIM_EVERY = 120  # seconds between RAM trims while the switch is on
@@ -129,6 +137,51 @@ ICONS = {
     "plus": '<path d="M12 5v14M5 12h14"/>',
     "key": '<circle cx="7.5" cy="15.5" r="5.5"/><path d="M21 2l-9.6 9.6"/><path d="M15.5 7.5l3 3L22 7l-3-3"/>',
 }
+
+# The app's logo (top left): a fishing hook on a sunset-to-anime gradient that has just
+# caught a gold sparkle, the lucky roll, above the water.
+LOGO_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff8a1f"/><stop offset="0.55" stop-color="#ff3d7f"/>
+      <stop offset="1" stop-color="#7b4dff"/>
+    </linearGradient>
+    <radialGradient id="shine" cx="0.3" cy="0.15" r="0.85">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.35"/>
+      <stop offset="0.6" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff7b8"/><stop offset="1" stop-color="#ffbe12"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="17" fill="url(#bg)"/>
+  <rect width="64" height="64" rx="17" fill="url(#shine)"/>
+  <path d="M9 54c3.25-2.9 6.5-2.9 9.75 0s6.5 2.9 9.75 0 6.5-2.9 9.75 0 6.5 2.9 9.75 0 4.5-2.9 7 -1"
+        fill="none" stroke="#ffffff" stroke-opacity="0.3" stroke-width="2.6" stroke-linecap="round"/>
+  <path d="M19 15c1.2 6 3.8 8.6 9.8 9.8-6 1.2-8.6 3.8-9.8 9.8-1.2-6-3.8-8.6-9.8-9.8 6-1.2 8.6-3.8 9.8-9.8z"
+        fill="url(#gold)" stroke="#a34f00" stroke-opacity="0.4" stroke-width="0.9" stroke-linejoin="round"/>
+  <path d="M39 0v10.5" stroke="#ffffff" stroke-opacity="0.85" stroke-width="2.4"/>
+  <circle cx="39" cy="13.8" r="3.3" fill="none" stroke="#ffffff" stroke-width="3.2"/>
+  <path d="M39 17.5v17.5a10 10 0 0 1-20 0v-6l5.5 4.6" fill="none" stroke="#ffffff"
+        stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M51 29c.5 2.5 1.6 3.6 4.1 4.1-2.5.5-3.6 1.6-4.1 4.1-.5-2.5-1.6-3.6-4.1-4.1 2.5-.5 3.6-1.6 4.1-4.1z"
+        fill="#ffffff"/>
+  <circle cx="51" cy="14" r="1.6" fill="#ffffff" fill-opacity="0.85"/>
+  <circle cx="9" cy="42" r="1.2" fill="#ffffff" fill-opacity="0.7"/>
+</svg>"""
+
+
+def logo_pixmap(size, scale=3.0):
+    """The logo, drawn sharp at `size` logical pixels."""
+    pixmap = QPixmap(int(size * scale), int(size * scale))
+    pixmap.fill(Qt.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.Antialiasing)
+    QSvgRenderer(QByteArray(LOGO_SVG.encode())).render(painter)
+    painter.end()
+    pixmap.setDevicePixelRatio(scale)
+    return pixmap
+
 
 _icon_cache = {}
 
@@ -1752,6 +1805,12 @@ class App(QMainWindow):
         self.moved_windows = {}  # user ID -> (PID being replaced by a relaunch, it was hidden)
         self.rehide = set()  # PIDs to hide again once watching has restarted
         self.account_pids = {}  # user ID -> PID of the Roblox window launched for it
+        # Rarity odds: chances and catches read from each watched window (kept by PID for as
+        # long as the app is open, so Change windows doesn't start the counts again).
+        self.odds = rarity_odds.RarityOdds(
+            core, names_for=self._odds_names, key_for=self._odds_key,
+            path=core.APP_DIR / "odds_progress.json",
+            on_update=lambda pid, summary: self.events.put(("odds", None, pid, summary)))
         # Follow event: accounts move to the private server that has the event.
         self.follow_on = self._saved_follow()
         # Reopen watched windows that freeze or crash, in their server with their switches.
@@ -1801,7 +1860,7 @@ class App(QMainWindow):
             lambda *closed: self.events.put(("window_closed", None, *closed)))
         threading.Thread(target=watcher.run, daemon=True).start()
 
-        self.setWindowTitle("Hallows' Eve Detector")
+        self.setWindowTitle(APP_NAME)
         if core.ICON_PATH.exists():
             self.setWindowIcon(QIcon(str(core.ICON_PATH)))
         self.setMinimumSize(900, 870)
@@ -1848,14 +1907,12 @@ class App(QMainWindow):
         brand.setSpacing(10)
         logo = QLabel()
         logo.setFixedSize(38, 38)
-        logo.setAlignment(Qt.AlignCenter)
-        logo.setPixmap(icon_pixmap("pumpkin", ACCENT, 22))
-        logo.setStyleSheet(f"background:{ACCENT_SOFT}; border-radius:11px;")
+        logo.setPixmap(logo_pixmap(38))
         brand.addWidget(logo)
         names = QVBoxLayout()
         names.setSpacing(0)
-        names.addWidget(label("Hallows' Eve", "brand"))
-        names.addWidget(label("Event detector", "small"))
+        names.addWidget(label(APP_NAME, "brand"))
+        names.addWidget(label("Fish an Anime RNG", "small"))
         brand.addLayout(names, 1)
         col.addLayout(brand)
         col.addSpacing(18)
@@ -1983,7 +2040,8 @@ class App(QMainWindow):
         follow.setObjectName("stat")
         follow.setToolTip("When a watched window's private server gets Hallows' Eve, close your "
                           "saved accounts' windows in other servers and reopen them there. They "
-                          "go back when it ends. Needs a server link on the window with the event.")
+                          "go back when it ends. The window with the event must have been launched "
+                          "from Accounts (that's where its server link comes from).")
         frow = QHBoxLayout(follow)
         frow.setContentsMargins(12, 7, 12, 7)
         frow.setSpacing(10)
@@ -2173,9 +2231,9 @@ class App(QMainWindow):
             lefts = [self.rows[h].get("left_s") for h in self.active if h in self.rows]
             lefts = [s for s in lefts if s is not None]
             prefix = f"{core.fmt_clock(min(lefts))} · " if lefts else ""
-            self.setWindowTitle(f"{prefix}Hallows' Eve active · Hallows' Eve Detector")
+            self.setWindowTitle(f"{prefix}Hallows' Eve active · {APP_NAME}")
         else:
-            self.setWindowTitle("Hallows' Eve Detector")
+            self.setWindowTitle(APP_NAME)
 
     def _clear_nav(self):
         while self.nav_box.count():
@@ -2474,7 +2532,8 @@ class App(QMainWindow):
                          args=([(h, n) for h, n, _ in selected], self.interval, self.debug,
                                stop, on_status, on_change, self.notifier,
                                self.equipper, self.simulated, self.detecting,
-                               self.popups, self.rebirther, self.names, self.paused)).start()
+                               self.popups, self.rebirther, self.names, self.paused,
+                               self.odds)).start()
 
     def _build_panel(self, hwnd, name, pid, thumb):
         panel = QWidget()
@@ -2592,24 +2651,55 @@ class App(QMainWindow):
         bar_col.addWidget(warning)
         col.addWidget(bar)
 
-        # Private server link, sent with the Discord ping.
-        server, server_col = card((20, 14, 20, 16), 8)
-        server_col.addWidget(label("PRIVATE SERVER", "section"))
-        srow = QHBoxLayout()
-        srow.setSpacing(8)
-        server_entry = QLineEdit(self.private_servers.get(pid, ""))
-        server_entry.setPlaceholderText("Paste this window's private server link "
-                                        "(roblox.com/share?code=…)")
-        server_entry.addAction(icon("link", MUTED), QLineEdit.LeadingPosition)
-        server_entry.textChanged.connect(lambda _t, h=hwnd: self._set_private_server(h))
-        srow.addWidget(server_entry, 1)
-        srow.addWidget(button("Copy", lambda e=server_entry: QApplication.clipboard().setText(
-            e.text().strip()), icon_name="copy"))
-        server_col.addLayout(srow)
-        server_hint = label("Sent with the Discord ping when Hallows' Eve starts in this window.",
-                            "small")
-        server_col.addWidget(server_hint)
-        col.addWidget(server)
+        # Rarity odds, from the Current Chances panel and the leaderboard's Total catches.
+        odds_card, odds_col = card((20, 14, 20, 16), 8)
+        ohead = QHBoxLayout()
+        ohead.setSpacing(8)
+        ohead.addWidget(label("RARITY ODDS", "section"))
+        ohead.addStretch(1)
+        odds_rate = label("", "small")
+        ohead.addWidget(odds_rate)
+        ohead.addWidget(button("Reset", lambda p=pid: self.odds.reset(p), icon_name="refresh",
+                               tip="Count from now on again (e.g. after you got one of them). The "
+                                   "count is saved per account, so closing the app or the game "
+                                   "doesn't reset it; only this does"))
+        odds_col.addLayout(ohead)
+        odds_grid = QGridLayout()
+        odds_grid.setHorizontalSpacing(18)
+        odds_grid.setVerticalSpacing(6)
+        heads = (["", "ODDS NOW", "CHANCE SO FAR"] + [name for name, _ in rarity_odds.TARGETS]
+                 + ["PER DAY", "PER WEEK"])
+        tips = ["", "Read from the game's Current Chances panel; changes with potions, events, "
+                    "upgrades and rod abilities",
+                "Chance of at least one since this window started being counted, with every "
+                "catch weighed by the chances at the time",
+                "Time until the chance so far reaches 90%, at the current chances and catch rate",
+                "Time until the chance so far reaches 95%",
+                "Time until you've fished as many catches as the odds (1/x): one is expected "
+                "by then, a 63% chance",
+                "How many to expect in a day of fishing, at the current chances and catch rate",
+                "How many to expect in a week of fishing, at the current chances and catch rate"]
+        for c, (text, tip) in enumerate(zip(heads, tips)):
+            head_label = label(text, "section")
+            head_label.setToolTip(tip)
+            odds_grid.addWidget(head_label, 0, c, Qt.AlignRight if c else Qt.AlignLeft)
+        odds_cells = {}
+        for r, rarity in enumerate(rarity_odds.RARITIES, 1):
+            name_label = label(rarity, "title")
+            name_label.setStyleSheet(f"color:{RARITY_COLOURS.get(rarity, TEXT)};")
+            odds_grid.addWidget(name_label, r, 0)
+            cells = []
+            for c in range(1, len(heads)):
+                cell = label("—", "muted")
+                odds_grid.addWidget(cell, r, c, Qt.AlignRight)
+                cells.append(cell)
+            odds_cells[rarity] = cells
+        odds_grid.setColumnStretch(0, 1)
+        odds_col.addLayout(odds_grid)
+        odds_note = label("Waiting for the first reading (Current Chances panel and the "
+                          "leaderboard's Total catches)…", "small", wrap=True)
+        odds_col.addWidget(odds_note)
+        col.addWidget(odds_card)
 
         nav = NavItem(name)
         nav.clicked.connect(lambda h=hwnd: self._open_tab(h))
@@ -2623,8 +2713,12 @@ class App(QMainWindow):
             "rebirth": rebirth, "rebirth_row": rebirth_row,
             "rebirth_info": rebirth_info, "ping": ping, "ping_row": ping_row, "fps_row": fps_row,
             "slot": slot, "strip": strip, "summary": summary, "warning": warning,
-            "server_entry": server_entry, "server_hint": server_hint, "nav": nav, "wide": None}
+            "odds_rate": odds_rate, "odds_cells": odds_cells, "odds_note": odds_note,
+            "nav": nav, "wide": None}
         self._show_fps(hwnd)
+        known = self.odds.summary(pid)  # counted before Change windows
+        if known:
+            self._show_odds(pid, known)
 
     def _layout_panels(self):
         """Live view and automation side by side in wide windows, stacked in narrow ones."""
@@ -2953,22 +3047,71 @@ class App(QMainWindow):
                 return self.private_servers.get(widgets["pid"], "")
         return ""
 
-    def _set_private_server(self, hwnd):
-        widgets = self.rows.get(hwnd)
-        if not widgets:
+    # ------------------------------------------------------------------ rarity odds
+
+    def _odds_key(self, pid):
+        """Which account a window's odds progress is saved under: the Roblox username of the
+        account launched into it, else the window's own name (accounts' windows are named
+        after them). None for windows without a real name, which aren't saved. Called from
+        the odds thread."""
+        for user_id, account_pid in list(self.account_pids.items()):
+            account = self.accounts.get(user_id) if account_pid == pid else None
+            if account is not None and account.get("name"):
+                return account["name"]
+        name = self.window_names.get(pid, "")
+        return None if not name or re.fullmatch(r"Window \d+", name) else name
+
+    def _odds_names(self, pid):
+        """The Roblox names this window's player may be listed under on the leaderboard: its
+        account's (when launched from Accounts) and the window's own name. Called from the
+        odds thread."""
+        names = []
+        for user_id, account_pid in list(self.account_pids.items()):
+            account = self.accounts.get(user_id) if account_pid == pid else None
+            if account is not None:
+                names += [account.get("name", ""), account.get("display", "")]
+        name = self.window_names.get(pid)
+        if name:
+            names.append(name)
+        return [n for n in names if n]
+
+    def _show_odds(self, pid, summary):
+        widgets = next((w for w in self.rows.values() if w["pid"] == pid), None)
+        if widgets is None:
             return
-        link = widgets["server_entry"].text().strip()
-        if link:
-            self.private_servers[widgets["pid"]] = link
+        rate = summary["rate"]
+        parts = []
+        if rate is not None:
+            parts.append(f"{rate:,.1f} catches/s" if rate < 100 else f"{rate:,.0f} catches/s")
+        if summary["watched"]:
+            parts.append(f"{summary['watched']:,} counted")
+        widgets["odds_rate"].setText("  ·  ".join(parts))
+        for row in summary["rows"]:
+            cells = widgets["odds_cells"][row["rarity"]]
+            known = row["odds"] is not None
+            texts = [rarity_odds.fmt_odds(row["odds"]) if known else "—",
+                     rarity_odds.fmt_percent(row["chance"]) if summary["watched"] else "—"]
+            texts += [rarity_odds.fmt_wait(wait) for wait in row["waits"]]
+            texts += [rarity_odds.fmt_expected(count) for count in row["expected"]]
+            for cell, text in zip(cells, texts):
+                cell.setText(text)
+                cell.setObjectName("muted" if text == "—" else "")
+                repolish(cell)
+        if summary["problem"]:
+            note, colour = summary["problem"], WARN
+        elif rate is None:
+            note, colour = "Measuring the catch rate (takes about half a minute)…", MUTED
         else:
-            self.private_servers.pop(widgets["pid"], None)
-        core.save_private_servers(self.private_servers)
-        looks_wrong = bool(link) and "roblox.com" not in link.lower()
-        widgets["server_hint"].setText(
-            "That doesn't look like a Roblox link, but it's saved and sent as it is."
-            if looks_wrong else
-            "Sent with the Discord ping when Hallows' Eve starts in this window.")
-        widgets["server_hint"].setStyleSheet(f"color:{WARN};" if looks_wrong else "")
+            age = summary["chances_age"]
+            started = time.localtime(summary["started"])
+            since = time.strftime("%H:%M" if started[:3] == time.localtime()[:3] else "%d %b %H:%M",
+                                  started)
+            note = (f"Chances read {rarity_odds.fmt_wait(age) if age and age >= 60 else 'just now'}"
+                    f"{' ago' if age and age >= 60 else ''} · counting since {since} · Total "
+                    f"catches {summary['count']:,}")
+            colour = MUTED
+        widgets["odds_note"].setText(note)
+        widgets["odds_note"].setStyleSheet(f"color:{colour};")
 
     def _watching_status(self):
         if not self.master_on:
@@ -3325,6 +3468,7 @@ class App(QMainWindow):
         if old in self.window_names:
             self.window_names[new] = self.window_names[old]
             core.save_window_names(self.window_names)
+        self.odds.move(old, new)
         if self.current_tab == old:
             self.current_tab = new
         return any(w["pid"] == old for w in self.rows.values())
@@ -4133,6 +4277,9 @@ class App(QMainWindow):
                 if kind == "window_closed":
                     self._window_closed(*data)
                     continue
+                if kind == "odds":  # kept by PID across watches, so not tied to a run
+                    self._show_odds(*data)
+                    continue
                 if kind.startswith("acct_"):
                     if kind == "acct_signed_in":
                         self.signin = None
@@ -4195,6 +4342,7 @@ class App(QMainWindow):
         self.session_timer.stop()
         self._save_session()
         self._save_geometry()
+        self.odds.save()  # rarity odds carry on next time
         self._close_slot_picker()
         self._close_log_windows()
         for dialog in (self.update_dialog, self.accounts_dialog):

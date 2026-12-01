@@ -1,5 +1,5 @@
 @echo off
-rem Installs what the Hallows' Eve Detector needs and makes shortcuts to start it.
+rem Installs what FAAR Multitool needs and makes shortcuts to start it.
 cd /d "%~dp0"
 where python >nul 2>nul
 if errorlevel 1 (
@@ -18,5 +18,5 @@ if errorlevel 1 (
 )
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0create_shortcut.ps1"
 echo.
-echo All set. Start the app with the "Hallows' Eve Detector" shortcut on your Desktop.
+echo All set. Start the app with the "FAAR Multitool" shortcut on your Desktop.
 pause

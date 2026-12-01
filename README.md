@@ -1,6 +1,8 @@
-# Hallows' Eve Detector
+# FAAR Multitool
 
-A Windows app that watches your Roblox windows for the **Hallows' Eve** event and helps out while it's on:
+*(formerly Hallows' Eve Detector)*
+
+A Windows app for Fish an Anime RNG that watches your Roblox windows for the **Hallows' Eve** event and helps out while it's on:
 
 - **Detects the event** in each window (even behind other windows), with a countdown.
 - **Auto equip:** holds the characters you pick during the event, in the order you picked them, skipping any that already have Dracula, and unequips them when it ends.
@@ -36,8 +38,22 @@ The app keeps your settings in `%LOCALAPPDATA%\Hallows Eve Detector`, so you can
    - its live view;
    - switches for detection, Auto rebirth and **Discord ping** (turn the ping off to keep detecting in that window without pinging; it's remembered by window name, so an account's window keeps it across launches);
    - its hotbar: click characters there to auto equip them;
-   - a box for the private server link.
+   - **Rarity odds** (see below).
 3. Double-click a window in the sidebar to rename it.
+
+### Rarity odds
+
+Each window's page shows, for **God, Omniscient, Apex, Transcendent and Paradox**:
+
+- **Odds now**, read from the game's *Current Chances* panel (shown while fishing). Potions, events, upgrades and rod abilities change it, so it's read again every 30 seconds.
+- **Chance so far**: the chance of at least one since the app started counting that window. Every catch counts with the chances shown at that moment, so a potion running out half-way is accounted for.
+- **To 90%** and **to 95%**: how long until the chance so far reaches 90% or 95%, at the current chances and catch rate.
+- **In odds**: how long until you've fished as many catches as the odds (for 1/93,100, that's 93,100 catches), when one is expected.
+- **Per day** and **per week**: how many of each to expect in a day or a week of fishing, at the current chances and catch rate (0.27 per day means about one every 4 days).
+
+The catch rate comes from your **Total catches** on the leaderboard (top right), read every 10 seconds and averaged over the last 5 minutes. Keep the leaderboard open. The app finds your row by your account's name, so launch the window from Accounts or name the window after the Roblox account. **Reset** starts counting again, for example after you got one.
+
+Progress is saved per account (in `odds_progress.json`), so closing the app or the game doesn't start it over: next time that account's window is watched, the counting carries on. Catches made while the app was closed are counted too, at the chances it last saw. Windows that aren't named after a Roblox account aren't saved.
 
 ## Accounts and launching Roblox
 
@@ -68,7 +84,7 @@ The **Detector on/off** switch under the picture at the top left stops everythin
 
 Switch on **Follow event** in the sidebar (it's off by default, and the app remembers your choice). When a watched window shows the event, every saved account with characters selected and a Roblox window open in another private server is closed and reopened in the server with the event, all at the same time. Each window gets about a second to close by itself before it's ended, so no time is lost waiting. The windows keep their names and switches, so they equip your chosen characters as usual. When the event ends, each account goes back to the server it was in. Its saved server doesn't change.
 
-- The window with the event needs a private server link: launch it from Accounts or paste the link on its page.
+- The window with the event needs a private server link: launch it from Accounts.
 - Only saved accounts move, and only ones with a window open and characters selected in **Choose slots**. Accounts already in a server with the event stay there.
 - It doesn't move anyone if less than a minute of the event is left, or for a test event.
 - The moved windows don't ping Discord; the window that found the event already did.

@@ -1,5 +1,5 @@
 """
-Hallows' Eve detector for Roblox.
+FAAR Multitool for Roblox (Fish an Anime RNG); it began as a Hallows' Eve detector.
 
 Captures one or more Roblox windows and watches the top-middle event banner for
 the "Hallows' Eve" title, reading the "Event Duration: m:ss" line under it too.
@@ -2486,7 +2486,7 @@ class DiscordNotifier:
     def send_test(self):
         """Post a test message that mentions the role, like a real ping does."""
         self.resolve()
-        self.post(f"<@&{self.role_id}> Test from the Hallows' Eve detector: real pings look like "
+        self.post(f"<@&{self.role_id}> Test from FAAR Multitool: real pings look like "
                   "this, with each window's private server link.", ping=True)
 
     def _request(self, method, path, body=None, query=None, retry=True):
@@ -2527,7 +2527,7 @@ class DiscordNotifier:
 
 def monitor(selected, interval, debug, stop, on_status=None, on_change=None, notifier=None,
             equipper=None, simulated=None, detecting=None, popups=None, rebirther=None,
-            names=None, paused=None):
+            names=None, paused=None, odds=None):
     """Check every selected window each `interval` seconds until `stop` is set. While `paused`
     is set (an Event: the app's master switch), nothing at all is done with the windows.
 
@@ -2544,7 +2544,8 @@ def monitor(selected, interval, debug, stop, on_status=None, on_change=None, not
     checked for Hallows' Eve at all (a test event still runs). A PopupCloser, if given, clears the "Welcome Back~" popup and the
     "Disconnected" dialog before anything else is done with a window. An AutoRebirth,
     if given, gets the chance to start a rebirth round for each window. `names`, if
-    given, maps a window to a newer name for it (renamed while running).
+    given, maps a window to a newer name for it (renamed while running). A RarityOdds
+    (rarity_odds.py), if given, reads the chances and catches of each window when due.
     """
     detectors = {hwnd: EventDetector() for hwnd, _ in selected}
     last = {hwnd: None for hwnd, _ in selected}
@@ -2571,6 +2572,8 @@ def monitor(selected, interval, debug, stop, on_status=None, on_change=None, not
                 continue
             if rebirther and img is not None:
                 rebirther.maybe_start(hwnd, label)  # when due, on its own thread
+            if odds and img is not None:
+                odds.maybe_start(hwnd, img)  # likewise
             if img is None:
                 active, left = None, None
             elif detecting is not None and not detecting.get(hwnd, True):
